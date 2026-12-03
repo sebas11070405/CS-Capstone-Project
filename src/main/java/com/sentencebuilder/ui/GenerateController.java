@@ -8,7 +8,9 @@
  * it's made, so the user can look for duplicates later.
  *
  * Database work runs on a background thread so the window doesn't freeze, because every
- * generated word is a database query.
+ * generated word is a database query. Each sentence opens one connection and uses it for every
+ * lookup and for recording the history, because opening a connection to Supabase takes about
+ * 400 ms.
  *
  * Needs DB_URL, DB_USER, and DB_PASSWORD in .env (see Database). Without them the panel still
  * opens, and the result text shows which key is missing.
@@ -18,6 +20,7 @@
 
 package com.sentencebuilder.ui;
 
+import com.sentencebuilder.database.Database;
 import com.sentencebuilder.database.PostgresTransitionRepo;
 import com.sentencebuilder.database.PostgresTrigramRepo;
 import com.sentencebuilder.generator.AbstractGenerator;
@@ -36,6 +39,7 @@ import javafx.scene.control.Label;
 import javafx.scene.control.TextField;
 import javafx.util.StringConverter;
 
+import java.sql.Connection;
 import java.util.List;
 import java.util.Optional;
 
@@ -87,14 +91,17 @@ public class GenerateController {
         Task<Optional<String>> task = new Task<>() {
             @Override
             protected Optional<String> call() throws Exception {
-                PostgresTransitionRepo bigrams = new PostgresTransitionRepo();
-                if (!bigrams.wordExists(word)) {
-                    return Optional.empty();
-                }
-                String sentence = createGenerator(algorithm, word, bigrams).generateSentence();
-                // Raw text, so it matches the batch sentences when looking for duplicates
-                SentenceHistory.record(algorithm, List.of(word), List.of(sentence));
-                return Optional.of(sentence);
+                // One connection and transaction for the lookups and the history
+                return Database.inTransaction(conn -> {
+                    PostgresTransitionRepo bigrams = new PostgresTransitionRepo(conn);
+                    if (!bigrams.wordExists(word)) {
+                        return Optional.<String>empty();
+                    }
+                    String sentence = createGenerator(algorithm, word, bigrams, conn).generateSentence();
+                    // Raw text, so it matches the batch sentences when looking for duplicates
+                    SentenceHistory.write(conn, algorithm, List.of(word), List.of(sentence));
+                    return Optional.of(sentence);
+                });
             }
         };
         task.setOnSucceeded(event -> {
@@ -118,14 +125,14 @@ public class GenerateController {
      * The switch covers every Algorithm, so adding one without a generator here is
      * a compile error instead of a silent fallback. Trigram backoff gets no second
      * word, so it starts from bigrams and switches to trigrams once the sentence
-     * has two words.
+     * has two words. Its trigram lookups run on conn, the same connection as bigrams.
      */
     private static AbstractGenerator createGenerator(Algorithm algorithm, String startWord,
-                                                     TransitionRepository bigrams) {
+                                                     TransitionRepository bigrams, Connection conn) {
         return switch (algorithm) {
             case MOST_LIKELY -> new FrequentWordGenerator(MAX_WORDS, bigrams, startWord);
             case WEIGHTED_RANDOM -> new MarkovGenerator(MAX_WORDS, bigrams, startWord);
-            case TRIGRAM_BACKOFF -> new TrigramBackoffGenerator(MAX_WORDS, bigrams, new PostgresTrigramRepo(),
+            case TRIGRAM_BACKOFF -> new TrigramBackoffGenerator(MAX_WORDS, bigrams, new PostgresTrigramRepo(conn),
                     startWord, null);
         };
     }

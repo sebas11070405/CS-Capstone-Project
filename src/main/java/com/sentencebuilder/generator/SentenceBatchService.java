@@ -16,6 +16,12 @@
  * Generators are created only in createGenerator, so a change to the generator
  * constructors needs only that method updated.
  *
+ * A batch runs on one database connection and one transaction: picking the
+ * starting words, every next-word lookup, and recording the history. Opening a
+ * connection to Supabase takes about 400 ms, so this is far faster than one per
+ * lookup. The repositories also cache next words, so a word that comes up in
+ * several sentences is only fetched once per batch.
+ *
  * Needs DB_URL, DB_USER, and DB_PASSWORD in .env (see Database).
  *
  * AI-assisted: Claude Code
@@ -51,7 +57,6 @@ import com.sentencebuilder.database.StartWordRepository;
 import com.sentencebuilder.repository.TransitionRepository;
 import com.sentencebuilder.repository.TrigramRepo;
 
-import java.sql.Connection;
 import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.List;
@@ -84,18 +89,30 @@ public class SentenceBatchService {
         void record(Algorithm algorithm, List<String> startWords, List<String> sentences) throws SQLException;
     }
 
-    private final StartWordPicker startWords;     // Database-backed unless a test supplies its own
-    private final TransitionRepository bigrams;   // Next-word counts for every algorithm
-    private final TrigramRepo trigrams;           // Two-word counts, used only by TRIGRAM_BACKOFF
-    private final HistoryRecorder history;        // Where each finished batch is recorded
+    /** Generates one batch with the starting words, word counts, and history it is given. */
+    @FunctionalInterface
+    interface BatchWork {
+        List<String> run(StartWordPicker startWords, TransitionRepository bigrams, TrigramRepo trigrams,
+                         HistoryRecorder history) throws SQLException, NoStartWordException;
+    }
+
+    /**
+     * Supplies the starting words, word counts, and history for one batch and runs the work with
+     * them. Outside of tests this opens one connection for the whole batch (see runOnDatabase).
+     */
+    @FunctionalInterface
+    interface BatchSources {
+        List<String> withSources(BatchWork work) throws SQLException, NoStartWordException;
+    }
+
+    private final BatchSources sources;   // The database, unless a test supplies its own
 
     /**
      * Creates a service that reads starting words and word counts from the shared database and
      * records every batch in the generated sentence history.
      */
     public SentenceBatchService() {
-        this(SentenceBatchService::pickFromDatabase, new PostgresTransitionRepo(), new PostgresTrigramRepo(),
-                SentenceHistory::record);
+        this.sources = SentenceBatchService::runOnDatabase;
     }
 
     /**
@@ -109,10 +126,7 @@ public class SentenceBatchService {
     /** Creates a service with the given sources and history. Package-private for tests. */
     SentenceBatchService(StartWordPicker startWords, TransitionRepository bigrams, TrigramRepo trigrams,
                          HistoryRecorder history) {
-        this.startWords = startWords;
-        this.bigrams = bigrams;
-        this.trigrams = trigrams;
-        this.history = history;
+        this.sources = work -> work.run(startWords, bigrams, trigrams, history);
     }
 
     /**
@@ -138,18 +152,19 @@ public class SentenceBatchService {
             throw new IllegalArgumentException("Maximum word count must be at least 1, but was " + maxWords);
         }
 
-        // Pick every starting word first, so the database connection is closed before generating
-        List<String> starts = startWords.pick(sentenceCount);
+        return sources.withSources((startWords, bigrams, trigrams, history) -> {
+            List<String> starts = startWords.pick(sentenceCount);
 
-        // A new generator per sentence, because each one is built around its starting word
-        List<String> sentences = new ArrayList<>(sentenceCount);
-        for (String startWord : starts) {
-            sentences.add(createGenerator(algorithm, maxWords, startWord, bigrams, trigrams).generateSentence());
-        }
+            // A new generator per sentence, because each one is built around its starting word
+            List<String> sentences = new ArrayList<>(sentenceCount);
+            for (String startWord : starts) {
+                sentences.add(createGenerator(algorithm, maxWords, startWord, bigrams, trigrams).generateSentence());
+            }
 
-        // Recorded only once the whole batch is made, so a failed batch leaves no partial history
-        history.record(algorithm, starts, sentences);
-        return sentences;
+            // Recorded only once the whole batch is made, so a failed batch leaves no partial history
+            history.record(algorithm, starts, sentences);
+            return sentences;
+        });
     }
 
     /**
@@ -190,10 +205,16 @@ public class SentenceBatchService {
         return words;
     }
 
-    /** Picks count starting words from the shared database on one connection, closed before returning. */
-    private static List<String> pickFromDatabase(int count) throws SQLException, NoStartWordException {
-        try (Connection conn = Database.getConnection()) {
-            return pickStartWords(new StartWordRepository(conn), count);
-        }
+    /**
+     * Runs one batch against the shared database on a single connection, in one transaction that
+     * commits only if the whole batch is made and recorded. Every repository shares the connection,
+     * so the batch pays for opening it once.
+     */
+    private static List<String> runOnDatabase(BatchWork work) throws SQLException, NoStartWordException {
+        return Database.inTransaction(conn -> work.run(
+                count -> pickStartWords(new StartWordRepository(conn), count),
+                new PostgresTransitionRepo(conn),
+                new PostgresTrigramRepo(conn),
+                (algorithm, startWords, sentences) -> SentenceHistory.write(conn, algorithm, startWords, sentences)));
     }
 }

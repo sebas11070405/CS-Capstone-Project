@@ -42,10 +42,11 @@ public final class SentenceHistory {
     }
 
     /**
-     * Same as record, but on the given connection and without committing. Package-private so
-     * SentenceHistoryTest can run it inside a transaction it rolls back.
+     * Same as record, but on the given connection and without committing, so the caller can save
+     * the history on the connection it already used to generate. SentenceHistoryTest also runs it
+     * inside a transaction it rolls back.
      */
-    static void write(Connection conn, Algorithm algorithm, List<String> startWords, List<String> sentences)
+    public static void write(Connection conn, Algorithm algorithm, List<String> startWords, List<String> sentences)
             throws SQLException {
         // Checked before saving anything, so a mismatch can't record sentences under the wrong word
         if (startWords.size() != sentences.size()) {
