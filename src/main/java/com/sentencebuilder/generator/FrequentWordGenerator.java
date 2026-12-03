@@ -52,6 +52,8 @@ public class FrequentWordGenerator extends AbstractGenerator {
      * A hashset is used to keep track of which word pairs have already appeared in a generated sentence,
      * which prevents the sentence generated from cycling the same words.
      *
+     * After each word, the sentence ends with that word's end probability (see endsSentence).
+     *
      * @return generated sentence containing up to maxWords words
      */
     @Override
@@ -70,12 +72,13 @@ public class FrequentWordGenerator extends AbstractGenerator {
                 break;
             }
 
-            String nextWord = selectNextWord(currentWord, transitions, usedPairs);
+            WordTransition next = selectNextWord(currentWord, transitions, usedPairs);
 
             /** Stop generation if no valid next word is available */
-            if(nextWord == null){
+            if(next == null){
                 break;
             }
+            String nextWord = next.getNextWord();
 
             /** Record the selected word pair **/
             usedPairs.add(currentWord + "->" + nextWord);
@@ -83,6 +86,11 @@ public class FrequentWordGenerator extends AbstractGenerator {
             /** Append the selected word and update the current word */
             sentence.append(" ").append(nextWord);
             currentWord = nextWord;
+
+            // End here as often as this word ends sentences in the corpus
+            if (endsSentence(next)) {
+                break;
+            }
         }
 
         return sentence.toString();
@@ -99,9 +107,9 @@ public class FrequentWordGenerator extends AbstractGenerator {
      * Ignores transitions that have already appeared in the sentence.
      *
      * @param transitions list of possible next-word transitions and their corresponding frequencies
-     * @return next word with the highest frequency or null
+     * @return the transition with the highest frequency or null
      */
-    private String selectNextWord(String currentWord, List<WordTransition> transitions, Set<String> usedPairs){
+    private WordTransition selectNextWord(String currentWord, List<WordTransition> transitions, Set<String> usedPairs){
         if(transitions == null || transitions.isEmpty()){
             return null;
         }
@@ -128,6 +136,6 @@ public class FrequentWordGenerator extends AbstractGenerator {
             return null;
         }
 
-        return mostFrequent.getNextWord();
+        return mostFrequent;
     }
 }

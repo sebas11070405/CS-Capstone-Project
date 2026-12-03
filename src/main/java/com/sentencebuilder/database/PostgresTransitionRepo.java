@@ -40,7 +40,9 @@ public class PostgresTransitionRepo implements TransitionRepository{
      * a possible next word and its frequency of occurrence.
      *
      * The results are converted into WordTransition objects and
-     * returned as a list. These transitions are used by the Markov
+     * returned as a list. Each one also carries the next word's end_count
+     * and total_count, so generators can end a sentence after it without
+     * another query. These transitions are used by the Markov
      * and Most Frequent Word generators to predict the next word.
      *
      * Claude Prompt: Write an SQL query to retrieve possible next words and their occurrence frequencies
@@ -57,7 +59,7 @@ public class PostgresTransitionRepo implements TransitionRepository{
         List<WordTransition> transitions = new ArrayList<>();
 
         String sql = """
-                SELECT w2.word, b.occurrences, b.user_selected
+                SELECT w2.word, b.occurrences, b.user_selected, w2.end_count, w2.total_count
                 FROM bigrams b
                 JOIN words w1 ON b.word_id = w1.word_id
                 JOIN words w2 ON b.next_word_id = w2.word_id
@@ -75,7 +77,9 @@ public class PostgresTransitionRepo implements TransitionRepository{
                     int frequency = rs.getInt("occurrences");
                     int userSelected = rs.getInt("user_selected");
 
-                    transitions.add(new WordTransition(nextWord, frequency, userSelected));
+                    // The next word's own counts tell the generators how likely a sentence ends there
+                    transitions.add(new WordTransition(nextWord, frequency, userSelected,
+                            rs.getInt("end_count"), rs.getInt("total_count")));
                 }
             }
 

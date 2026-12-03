@@ -41,7 +41,7 @@ import java.util.Optional;
 
 public class GenerateController {
 
-    private static final int MAX_WORDS = 20;   // Ends a sentence that never reaches a dead end
+    private static final int MAX_WORDS = 20;   // Cuts off a sentence that hasn't ended on its own by then
 
     @FXML private TextField startWordField;    // The word to start with
     @FXML private ComboBox<Algorithm> algorithmBox;

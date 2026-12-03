@@ -54,7 +54,7 @@ public class PostgresTrigramRepo implements TrigramRepo{
         List<WordTransition> transitions = new ArrayList<>();
 
         String sql = """
-                SELECT w3.word AS next_word, t.occurrences
+                SELECT w3.word AS next_word, t.occurrences, w3.end_count, w3.total_count
                 FROM trigrams t
                 JOIN words w1 ON t.word1_id = w1.word_id
                 JOIN words w2 ON t.word2_id = w2.word_id
@@ -78,8 +78,10 @@ public class PostgresTrigramRepo implements TrigramRepo{
                     String nextWord = rs.getString("next_word");
                     int frequency = rs.getInt("occurrences");
 
-                    // Convert records into WordTransition objects
-                    transitions.add(new WordTransition(nextWord, frequency));
+                    // Convert records into WordTransition objects, with the next word's end and total
+                    // counts so the generator can end the sentence there
+                    transitions.add(new WordTransition(nextWord, frequency, 0,
+                            rs.getInt("end_count"), rs.getInt("total_count")));
                 };
             }
         } catch(SQLException e){
