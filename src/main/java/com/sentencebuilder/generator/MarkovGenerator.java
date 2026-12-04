@@ -60,6 +60,7 @@ public class MarkovGenerator extends AbstractGenerator {
      * A next word is randomly selected based on the frequency distribution of the available transitions.
      *
      * The selected word is appended to the sentence and becomes the current word for the next iteration.
+     * After each word, the sentence ends with that word's end probability (see endsSentence).
      *
      * @return generated sentence containing up to maxWords words
      */
@@ -83,19 +84,22 @@ public class MarkovGenerator extends AbstractGenerator {
                 break; // No transitions available. Stop
             }
             /** Select the next word using weighted random selection */
-            String nextWord = selectNextWord(transitions);
+            WordTransition next = selectNextWord(transitions);
 
-
-            
-            if (nextWord == null) {
+            if (next == null) {
                 break;
             }
             
             /** Append selected word to the sentence */
-            sentenceBuilder.append(" ").append(nextWord);
+            sentenceBuilder.append(" ").append(next.getNextWord());
 
             /** Use the selected word as the context for the next prediction */
-            currentWord = nextWord;
+            currentWord = next.getNextWord();
+
+            // End here as often as this word ends sentences in the corpus
+            if (endsSentence(next)) {
+                break;
+            }
         }
 
         return sentenceBuilder.toString();
@@ -124,9 +128,9 @@ public class MarkovGenerator extends AbstractGenerator {
      * word transitions using weighted random selection based on each word's frequency.
      *
      * @param transitions list of possible next-word transitions and their corresponding frequencies
-     * @return a randomly selected next word based on transition frequencies, or null if no valid transition exists
+     * @return the randomly selected transition based on transition frequencies, or null if no valid transition exists
      */
-private String selectNextWord(List<WordTransition> transitions) {
+private WordTransition selectNextWord(List<WordTransition> transitions) {
 
         /** Calculate sum of all transition frequencies */
         int totalFrequency = 0;
@@ -150,7 +154,7 @@ private String selectNextWord(List<WordTransition> transitions) {
 
 
             if (randomValue < cumulativeFrequency) {
-                return transition.getNextWord();
+                return transition;
             }
         }
         /** Return null if no transition was selected */

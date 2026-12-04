@@ -82,8 +82,10 @@ public class TrigramBackoffGenerator extends AbstractGenerator {
      * The selected word is appended to the sentence, and the process
      * repeats using the updated word context.
      *
-     * Generation stops when the maximum word count is reached,
-     * no transitions are available, or no valid next word can be selected.
+     * Generation stops when the new word ends the sentence (with that
+     * word's end probability, see endsSentence), the maximum word count is
+     * reached, no transitions are available, or no valid next word can be
+     * selected.
      *
      * @return generated sentence containing the starting words and
      *         predicted words, or an empty string if no starting
@@ -136,14 +138,19 @@ public class TrigramBackoffGenerator extends AbstractGenerator {
             }
 
             // Use weighted probability to select next word
-            String nextWord = selectNextWord(transitions);
+            WordTransition next = selectNextWord(transitions);
 
             // Stop generation if no valid next word can be selected
-            if (nextWord == null){
+            if (next == null){
                 break;
             }
 
-            words.add(nextWord);
+            words.add(next.getNextWord());
+
+            // End here as often as this word ends sentences in the corpus
+            if (endsSentence(next)){
+                break;
+            }
         }
         return String.join(" ", words);
     }
@@ -167,10 +174,10 @@ public class TrigramBackoffGenerator extends AbstractGenerator {
      *
      * @param transitions list of possible next-word transitions
      *                    and their corresponding frequencies
-     * @return a randomly selected next word based on transition
+     * @return the randomly selected transition based on transition
      *         frequencies, or null if no valid transition exists
      */
-    private String selectNextWord(List<WordTransition> transitions){
+    private WordTransition selectNextWord(List<WordTransition> transitions){
 
         // Calculate the total frequency of valid transitions
         int totalFrequency = 0;
@@ -201,7 +208,7 @@ public class TrigramBackoffGenerator extends AbstractGenerator {
             cumulativeFrequency += transition.getOccurrences();
 
             if(randomValue < cumulativeFrequency){
-                return transition.getNextWord();
+                return transition;
             }
         }
         return null;

@@ -18,6 +18,8 @@ public class WordTransition {
     private final String nextWord;
     private final int occurrences;
     private final int userSelected;
+    private final int endCount;     // Times the next word ended a sentence in the corpus
+    private final int totalCount;   // Times the next word appeared in the corpus at all
 
     /**
      * Constructs a WordTransition with a next word and its occurrences.
@@ -42,9 +44,21 @@ public class WordTransition {
      * @param userSelected the number of times users have selected this transition
      */
     public WordTransition(String nextWord, int occurrences, int userSelected) {
+        this(nextWord, occurrences, userSelected, 0, 0);
+    }
+
+    /**
+     * Creates a transition that also knows how often the next word ends a sentence, so a
+     * generator can decide whether to stop after picking it. Takes the next word, how often it
+     * followed the current word, how often users picked it in autocomplete, and the next word's
+     * end_count and total_count from the words table.
+     */
+    public WordTransition(String nextWord, int occurrences, int userSelected, int endCount, int totalCount) {
         this.nextWord = nextWord;
         this.occurrences = occurrences;
         this.userSelected = userSelected;
+        this.endCount = endCount;
+        this.totalCount = totalCount;
     }
 
 
@@ -65,5 +79,17 @@ public class WordTransition {
      */
     public int getUserSelected(){
         return userSelected;
+    }
+
+    /**
+     * Returns the chance that a sentence ends after the next word: the share of its appearances
+     * in the corpus that ended a sentence (end_count / total_count). Returns 0 when the word was
+     * never seen in imported text, such as a word added only through autocomplete.
+     */
+    public double getEndProbability() {
+        if (totalCount <= 0) {
+            return 0;
+        }
+        return Math.min(1.0, (double) endCount / totalCount);
     }
 }

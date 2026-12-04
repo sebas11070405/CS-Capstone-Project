@@ -231,13 +231,18 @@ Makes one sentence from a starting word you choose.
    - **Weighted random**: each next word is picked at random, weighted by how often it followed
      the previous word. Rare words still show up sometimes, so results vary each time.
    - **Most frequent next word**: always takes the most common next word. The same start word
-     always gives the same sentence.
+     always follows the same path, but where the sentence ends can change (see below).
    - **Trigram backoff**: looks at the last *two* words to pick the next one, and falls back to
      the last word when that pair was never seen. Usually reads most naturally.
 3. Press **Generate** or hit Enter.
 
-Sentences stop at a dead end (a word nothing follows) or at 20 words. If the word isn't in the
-corpus, you'll see "isn't in the database yet". Every sentence is saved to History.
+Sentences end on their own. After each new word, the sentence stops with that word's chance of
+ending a sentence in the imported text (its end count divided by its total count). With the
+Sherlock Holmes and Huckleberry Finn texts, "him" ends about 18% of generated sentences it lands
+on, while "the" almost never does (about 0.1%). A sentence also
+stops at a dead end (a word nothing follows), and any sentence still going at 20 words is cut off
+there. If the word isn't in the corpus, you'll see "isn't in the database yet". Every sentence is
+saved to History.
 
 ### Auto-complete
 
@@ -356,7 +361,9 @@ the database unchanged. A SHA-256 hash of the tokenized words catches repeat imp
 
 All three generators extend
 [`AbstractGenerator`](src/main/java/com/sentencebuilder/generator/AbstractGenerator.java), so the UI
-can run any of them the same way.
+can run any of them the same way. After picking each word, every generator calls its shared
+`endsSentence`, which ends the sentence with probability `end_count / total_count` for that word.
+The repositories return those counts with each next word, so this adds no extra queries.
 
 | Algorithm | Class | How it picks the next word |
 |-----------|-------|----------------------------|
