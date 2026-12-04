@@ -12,7 +12,9 @@
  * word itself is added if it's new.
  *
  * Database work runs on one background thread, in the order the words were typed, so the
- * window never freezes and a new word is saved before its suggestions are looked up. Needs
+ * window never freezes and a new word is saved before its suggestions are looked up. Each save
+ * and each lookup opens one connection for all its queries, since opening one to Supabase takes
+ * about 400 ms. Needs
  * DB_URL, DB_USER, and DB_PASSWORD in .env (see Database). Without them the panel still opens,
  * and the status text shows which key is missing.
  *
@@ -28,6 +30,7 @@
 package com.sentencebuilder.ui;
 
 import com.sentencebuilder.autocomplete.Autocomplete;
+import com.sentencebuilder.database.Database;
 import com.sentencebuilder.database.PostgresTransitionRepo;
 import com.sentencebuilder.model.WordTransition;
 import javafx.concurrent.Task;
@@ -41,6 +44,7 @@ import javafx.scene.control.Tooltip;
 import javafx.scene.control.Alert;
 import javafx.scene.layout.FlowPane;
 
+import java.sql.Connection;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
@@ -56,9 +60,6 @@ public class AutocompleteController {
     @FXML private FlowPane suggestionPane;
     @FXML private Label suggestionHint;   // Shown instead of buttons when nothing is suggested
     @FXML private Label statusLabel;
-
-    private final PostgresTransitionRepo repo = new PostgresTransitionRepo();
-    private final Autocomplete autocomplete = new Autocomplete(repo);
 
     // One background thread, so saves and lookups run in the order the words were typed
     private final ExecutorService worker = Executors.newSingleThreadExecutor(runnable -> {
@@ -120,29 +121,10 @@ public class AutocompleteController {
         Task<String> task = new Task<>() {
             @Override
             protected String call() throws Exception {
-                boolean added = false;
-
-                if (!repo.wordExists(word)) {
-                    // Ask permission before adding new word
-                    if(!confirmAddWord(word)){
-                        return "\"" + word + "\" was not added to the database.";
-                    }
-
-                    repo.addWord(word);
-                    added = true;
+                // One connection for every query in this save. Each query commits on its own, as before
+                try (Connection conn = Database.getConnection()) {
+                    return save(new PostgresTransitionRepo(conn), previous, word);
                 }
-
-                boolean recorded = false;
-
-                if (previous != null && repo.wordExists(previous)) {
-                    autocomplete.recordChoice(previous, word);
-                    recorded = true;
-                }
-
-                if (added) {
-                    return "Added the new word \"" + word + "\" to the database.";
-                }
-                return recorded ? "Counted \"" + word + "\" after \"" + previous + "\"." : "";
             }
         };
 
@@ -157,6 +139,37 @@ public class AutocompleteController {
     }
 
     /**
+     * Does the work of saveWord on the given repository: asks before adding a new word, then
+     * counts the pair if there is a previous word. Returns the status line to show, or an empty
+     * string when there is nothing worth saying.
+     */
+    private String save(PostgresTransitionRepo repo, String previous, String word) throws Exception {
+        boolean added = false;
+
+        if (!repo.wordExists(word)) {
+            // Ask permission before adding new word
+            if(!confirmAddWord(word)){
+                return "\"" + word + "\" was not added to the database.";
+            }
+
+            repo.addWord(word);
+            added = true;
+        }
+
+        boolean recorded = false;
+
+        if (previous != null && repo.wordExists(previous)) {
+            new Autocomplete(repo).recordChoice(previous, word);
+            recorded = true;
+        }
+
+        if (added) {
+            return "Added the new word \"" + word + "\" to the database.";
+        }
+        return recorded ? "Counted \"" + word + "\" after \"" + previous + "\"." : "";
+    }
+
+    /**
      * Looks up the top next words for a finished word in the background and shows them as
      * buttons. A lookup that finishes after a newer one has started is ignored.
      */
@@ -165,8 +178,10 @@ public class AutocompleteController {
 
         Task<List<WordTransition>> task = new Task<>() {
             @Override
-            protected List<WordTransition> call() {
-                return autocomplete.getSuggestions(word, SUGGESTION_LIMIT);
+            protected List<WordTransition> call() throws Exception {
+                try (Connection conn = Database.getConnection()) {
+                    return new Autocomplete(new PostgresTransitionRepo(conn)).getSuggestions(word, SUGGESTION_LIMIT);
+                }
             }
         };
         task.setOnSucceeded(event -> {

@@ -1,6 +1,10 @@
 package com.sentencebuilder.database;
 
 import com.sentencebuilder.model.WordTransition;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import java.sql.Connection;
+import java.sql.SQLException;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
@@ -9,10 +13,23 @@ import static org.junit.jupiter.api.Assertions.*;
 
 public class PostgresTransitionRepoTest {
 
+    private Connection conn;   // One connection per test, shared by the repositories it makes
+
+    @BeforeEach
+    void openConnection() throws SQLException {
+        conn = Database.getConnection();
+    }
+
+    @AfterEach
+    void closeConnection() throws SQLException {
+        conn.close();
+    }
+
+
     @Test
     public void testGetTransitions() {
 
-        PostgresTransitionRepo repo = new PostgresTransitionRepo();
+        PostgresTransitionRepo repo = new PostgresTransitionRepo(conn);
 
         List<WordTransition> transitions = repo.getTransitions("the");
 
@@ -30,14 +47,13 @@ public class PostgresTransitionRepoTest {
 
     @Test
     public void transitionsCarryTheNextWordsEndProbability() throws Exception {
-        PostgresTransitionRepo repo = new PostgresTransitionRepo();
+        PostgresTransitionRepo repo = new PostgresTransitionRepo(conn);
 
         List<WordTransition> transitions = repo.getTransitions("the");
         assertFalse(transitions.isEmpty(), "Expected imported text that uses \"the\"");
 
         // Each next word's probability must match end_count / total_count in the words table
-        try (java.sql.Connection conn = Database.getConnection();
-             java.sql.PreparedStatement statement = conn.prepareStatement(
+        try (java.sql.PreparedStatement statement = conn.prepareStatement(
                      "SELECT end_count, total_count FROM words WHERE word = ?")) {
             for (WordTransition transition : transitions.subList(0, Math.min(5, transitions.size()))) {
                 statement.setString(1, transition.getNextWord());
@@ -52,9 +68,38 @@ public class PostgresTransitionRepoTest {
     }
 
     @Test
+    public void repeatLookupsComeFromTheCache() throws SQLException {
+        PostgresTransitionRepo repo = new PostgresTransitionRepo(conn);
+        List<WordTransition> first = repo.getTransitions("the");
+
+        // A closed connection can't run a query, so the second answer must come from the cache
+        conn.close();
+        assertSame(first, repo.getTransitions("the"));
+    }
+
+    @Test
+    public void recordingAPickRefreshesTheCachedCounts() throws SQLException {
+        // Rolled back at the end, so the shared database keeps its real counts
+        conn.setAutoCommit(false);
+        try {
+            PostgresTransitionRepo repo = new PostgresTransitionRepo(conn);
+            WordTransition before = repo.getTransitions("the").get(0);
+
+            repo.recordSelection("the", before.getNextWord());
+
+            WordTransition after = repo.getTransitions("the").stream()
+                    .filter(transition -> transition.getNextWord().equals(before.getNextWord()))
+                    .findFirst().orElseThrow();
+            assertEquals(before.getUserSelected() + 1, after.getUserSelected());
+        } finally {
+            conn.rollback();
+        }
+    }
+
+    @Test
     public void testWordExists(){
 
-        PostgresTransitionRepo repo = new PostgresTransitionRepo();
+        PostgresTransitionRepo repo = new PostgresTransitionRepo(conn);
 
         boolean exists = repo.wordExists("fawfgjiobo");
 

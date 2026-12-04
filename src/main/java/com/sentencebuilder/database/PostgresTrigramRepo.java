@@ -21,11 +21,28 @@ import java.util.*;
  *
  * If no matching trigram transitions exist, an empty list is returned.
  *
+ * Every query runs on the connection passed to the constructor, which
+ * the caller opens and closes, so a whole sentence or batch shares one
+ * connection (see PostgresTransitionRepo). Results are cached for the
+ * life of the repository, so a word pair that comes up again is fetched
+ * only once. Make a new repository for each sentence or batch.
+ *
  * @see TrigramRepo
  * @see WordTransition
  * @see Database
  */
 public class PostgresTrigramRepo implements TrigramRepo{
+
+    private final Connection conn;   // Caller opens, commits, and closes it
+
+    // Next words already fetched, keyed by "previous current". Words never hold a space, so
+    // the key can't be ambiguous
+    private final Map<String, List<WordTransition>> transitionCache = new HashMap<>();
+
+    /** Creates a repository that runs every query on the given open connection. */
+    public PostgresTrigramRepo(Connection conn) {
+        this.conn = conn;
+    }
 
     /**
      * Retrieves possible next-word transitions based on two preceding words.
@@ -51,6 +68,12 @@ public class PostgresTrigramRepo implements TrigramRepo{
     @Override
     public List<WordTransition> getTrigramTransitions(String previousWord, String currentWord) {
 
+        String cacheKey = previousWord + " " + currentWord;
+        List<WordTransition> cached = transitionCache.get(cacheKey);
+        if (cached != null) {
+            return cached;
+        }
+
         List<WordTransition> transitions = new ArrayList<>();
 
         String sql = """
@@ -63,9 +86,7 @@ public class PostgresTrigramRepo implements TrigramRepo{
                 AND w2.word = ?
                 """;
 
-        // Establish database connection
-        try (Connection conn = Database.getConnection();
-        PreparedStatement stmt = conn.prepareStatement(sql)){
+        try (PreparedStatement stmt = conn.prepareStatement(sql)){
 
             // Assign two preceding words to the query parameters
             stmt.setString(1, previousWord);
@@ -87,6 +108,10 @@ public class PostgresTrigramRepo implements TrigramRepo{
         } catch(SQLException e){
             throw new RuntimeException("Error retrieving trigram transition", e);
         }
-        return transitions;
+
+        // Unmodifiable, so a caller can't change the copy later callers get
+        List<WordTransition> result = List.copyOf(transitions);
+        transitionCache.put(cacheKey, result);
+        return result;
     }
 }

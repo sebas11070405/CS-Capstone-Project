@@ -23,14 +23,32 @@ import java.util.*;
  * inserting new words, and recording user selections made through
  * the autocomplete feature.
  *
- * Database connections are established using the Database class,
- * and SQL queries are executed using prepared statements.
+ * Every query runs on the connection passed to the constructor, which
+ * the caller opens and closes. Opening a connection to Supabase takes
+ * about 400 ms, so callers open one for a whole sentence, batch, or
+ * autocomplete step instead of one per query. The repository never
+ * commits, so the caller also decides the transaction.
+ *
+ * getTransitions results are cached for the life of the repository, so
+ * a word that comes up again in the same sentence or batch, like "the",
+ * is fetched only once. Make a new repository for each sentence, batch,
+ * or autocomplete step so newly imported text is picked up next time.
  *
  * @see TransitionRepository
  * @see WordTransition
  * @see Database
  */
 public class PostgresTransitionRepo implements TransitionRepository{
+
+    private final Connection conn;   // Caller opens, commits, and closes it
+
+    // Next words already fetched, by word, so repeats skip the round trip to Supabase
+    private final Map<String, List<WordTransition>> transitionCache = new HashMap<>();
+
+    /** Creates a repository that runs every query on the given open connection. */
+    public PostgresTransitionRepo(Connection conn) {
+        this.conn = conn;
+    }
 
     /**
      * Retrieves all possible next-word transitions for a given word.
@@ -43,7 +61,8 @@ public class PostgresTransitionRepo implements TransitionRepository{
      * returned as a list. Each one also carries the next word's end_count
      * and total_count, so generators can end a sentence after it without
      * another query. These transitions are used by the Markov
-     * and Most Frequent Word generators to predict the next word.
+     * and Most Frequent Word generators to predict the next word. The
+     * list is cached, so asking again for the same word costs no query.
      *
      * Claude Prompt: Write an SQL query to retrieve possible next words and their occurrence frequencies
      * from the bigrams table by joining the words table and filtering by current word.
@@ -56,6 +75,11 @@ public class PostgresTransitionRepo implements TransitionRepository{
     @Override
     public List<WordTransition> getTransitions(String word) {
 
+        List<WordTransition> cached = transitionCache.get(word);
+        if (cached != null) {
+            return cached;
+        }
+
         List<WordTransition> transitions = new ArrayList<>();
 
         String sql = """
@@ -66,8 +90,7 @@ public class PostgresTransitionRepo implements TransitionRepository{
                 WHERE w1.word = ?
                 """;
 
-        try (Connection conn = Database.getConnection();
-             PreparedStatement stmt = conn.prepareStatement(sql)) {
+        try (PreparedStatement stmt = conn.prepareStatement(sql)) {
 
             stmt.setString(1, word);
 
@@ -87,7 +110,10 @@ public class PostgresTransitionRepo implements TransitionRepository{
             throw new RuntimeException("Error retrieving word transitions", e);
         }
 
-        return transitions;
+        // Unmodifiable, so a caller can't change the copy later callers get
+        List<WordTransition> result = List.copyOf(transitions);
+        transitionCache.put(word, result);
+        return result;
     }
 
     /**
@@ -105,8 +131,7 @@ public class PostgresTransitionRepo implements TransitionRepository{
     public boolean wordExists(String word) {
         String sql = "SELECT 1 FROM words WHERE word = ?";
 
-        try (Connection conn = Database.getConnection();
-             PreparedStatement stmt = conn.prepareStatement(sql)) {
+        try (PreparedStatement stmt = conn.prepareStatement(sql)) {
 
             stmt.setString(1, word);
 
@@ -142,8 +167,7 @@ public class PostgresTransitionRepo implements TransitionRepository{
                 ON CONFLICT (word) DO NOTHING
                 """;
 
-        try (Connection conn = Database.getConnection();
-        PreparedStatement stmt = conn.prepareStatement(sql)){
+        try (PreparedStatement stmt = conn.prepareStatement(sql)){
             stmt.setString(1, word);
             stmt.executeUpdate();
         } catch (SQLException e){
@@ -164,6 +188,8 @@ public class PostgresTransitionRepo implements TransitionRepository{
      *
      * If the specified bigram does not exist in the database,
      * a new relationship is created with occurrences = 0 and user_selected = 1.
+     * The previous word's cached next words are dropped, so the next lookup
+     * sees the new count.
      *
      * @param previousWord the word preceding the selected suggestion
      * @param nextWord the word selected by the user
@@ -194,8 +220,10 @@ public class PostgresTransitionRepo implements TransitionRepository{
                 """;
 
 
-        try (Connection conn = Database.getConnection();
-        PreparedStatement stmt = conn.prepareStatement(sql)){
+        // Its user_selected count is about to change, so the cached copy would be stale
+        transitionCache.remove(previousWord);
+
+        try (PreparedStatement stmt = conn.prepareStatement(sql)){
 
             stmt.setString(1, previousWord);
             stmt.setString(2, nextWord);

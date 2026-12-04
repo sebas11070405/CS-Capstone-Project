@@ -2,6 +2,11 @@ package com.sentencebuilder.generator;
 
 import com.sentencebuilder.database.PostgresTransitionRepo;
 import com.sentencebuilder.repository.TransitionRepository;
+import com.sentencebuilder.database.Database;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import java.sql.Connection;
+import java.sql.SQLException;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -18,13 +23,26 @@ import static org.junit.jupiter.api.Assertions.*;
  */
 public class MarkovTest {
 
+    private Connection conn;   // One connection per test, shared by the repositories it makes
+
+    @BeforeEach
+    void openConnection() throws SQLException {
+        conn = Database.getConnection();
+    }
+
+    @AfterEach
+    void closeConnection() throws SQLException {
+        conn.close();
+    }
+
+
     /**
      * Tests sentence generation using transitions from PostgreSQL.
      * Verifies that the generated sentence is not null or empty.
      */
     @Test
     public void testGetTransitions() {
-        TransitionRepository repo = new PostgresTransitionRepo();
+        TransitionRepository repo = new PostgresTransitionRepo(conn);
 
         MarkovGenerator generator = new MarkovGenerator(10, repo, "sherlock");
 
@@ -50,7 +68,7 @@ public class MarkovTest {
      */
     @Test
     public void testNoTransitions() {
-        TransitionRepository repo = new PostgresTransitionRepo();
+        TransitionRepository repo = new PostgresTransitionRepo(conn);
 
         MarkovGenerator generator = new MarkovGenerator(5, repo, "abcde");
 
