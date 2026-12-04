@@ -374,7 +374,7 @@ The repositories return those counts with each next word, so this adds no extra 
 Generators return raw lowercase text, and that raw text is what gets saved, so History matches
 duplicates and Batch imports on the exact words. The History tab passes it through
 [`SentenceFormatter`](src/main/java/com/sentencebuilder/generator/SentenceFormatter.java), which
-capitalizes it and adds a period. The Generate and Batch tabs currently show it unformatted.
+capitalizes it and adds a period. The Generate and Batch tabs format it the same way.
 
 ### Architecture
 

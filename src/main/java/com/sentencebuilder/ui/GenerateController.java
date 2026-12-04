@@ -24,6 +24,7 @@ import com.sentencebuilder.generator.AbstractGenerator;
 import com.sentencebuilder.generator.FrequentWordGenerator;
 import com.sentencebuilder.generator.MarkovGenerator;
 import com.sentencebuilder.generator.SentenceBatchService.Algorithm;
+import com.sentencebuilder.generator.SentenceFormatter;
 import com.sentencebuilder.generator.SentenceHistory;
 import com.sentencebuilder.generator.TrigramBackoffGenerator;
 import com.sentencebuilder.repository.TransitionRepository;
@@ -98,7 +99,8 @@ public class GenerateController {
             }
         };
         task.setOnSucceeded(event -> {
-            resultLabel.setText(task.getValue()
+            // Shown formatted, while the history keeps the raw text for matching duplicates
+            resultLabel.setText(task.getValue().map(SentenceFormatter::format)
                     .orElse("\"" + word + "\" isn't in the database yet. Import some text that uses it."));
             generateButton.setDisable(false);
         });

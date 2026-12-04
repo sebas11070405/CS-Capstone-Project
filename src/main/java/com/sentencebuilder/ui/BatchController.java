@@ -31,6 +31,7 @@ package com.sentencebuilder.ui;
 
 import com.sentencebuilder.generator.SentenceBatchService;
 import com.sentencebuilder.generator.SentenceBatchService.Algorithm;
+import com.sentencebuilder.generator.SentenceFormatter;
 import com.sentencebuilder.importer.CorpusStats;
 import com.sentencebuilder.importer.Importer;
 import javafx.concurrent.Task;
@@ -204,12 +205,12 @@ public class BatchController {
     }
 
     /**
-     * Returns the text a sentence is shown as. For now that is the raw sentence. Once
-     * SentenceFormatter is on main, this is the one place to call SentenceFormatter.format, so the
-     * list reads like real sentences while batch keeps the raw text that gets saved.
+     * Returns the text a sentence is shown as: capitalized and ending in a period (see
+     * SentenceFormatter), so the list reads like real sentences while the batch keeps the raw text
+     * that gets saved.
      */
     private static String forDisplay(String rawSentence) {
-        return rawSentence;
+        return SentenceFormatter.format(rawSentence);
     }
 
     /** Turns a failure into the message the user sees. Most of ours already say what to do next. */
